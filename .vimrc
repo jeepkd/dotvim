@@ -48,8 +48,53 @@ if executable('ag')
   let g:ackprg = 'ag --vimgrep'
 endif
 
-"set background=light
-colorscheme codedark
+" Colors: follow the terminal's light/dark background.
+"   dark  -> codedark, light -> PaperColor (light variant)
+" Startup guess: $COLORFGBG, else macOS appearance. Then Vim asks the terminal
+" for its real background color (t_RB) and switches if the guess was wrong.
+" On FocusGained it asks again, so flipping the terminal theme is picked up
+" when you come back to Vim (in tmux this needs `set -g focus-events on`).
+function! s:ApplyBackground(bg) abort
+  if a:bg ==# 'light'
+    if get(g:, 'colors_name', '') !=# 'PaperColor' | colorscheme PaperColor | endif
+    if &background !=# 'light' | set background=light | endif
+  else
+    if get(g:, 'colors_name', '') !=# 'codedark' | colorscheme codedark | endif
+  endif
+endfunction
+
+" Parse an OSC 11 reply like "\e]11;rgb:ffff/ffff/ffff\e\\" -> 'light'/'dark'/''.
+function! s:BgFromOsc(resp) abort
+  let m = matchlist(a:resp, '11;rgba\?:\(\x\+\)/\(\x\+\)/\(\x\+\)')
+  if empty(m) | return '' | endif
+  let [r, g, b] = map(m[1:3], 'str2nr(v:val[0:1], 16)')
+  return (r * 299 + g * 587 + b * 114) / 1000 > 128 ? 'light' : 'dark'
+endfunction
+
+function! s:InitialBackground() abort
+  if !empty($COLORFGBG)
+    let bg = str2nr(split($COLORFGBG, ';')[-1])
+    return (bg == 7 || bg >= 9) ? 'light' : 'dark'
+  endif
+  if has('mac') && executable('defaults')
+    silent let style = system('defaults read -g AppleInterfaceStyle 2>/dev/null')
+    return style =~? 'dark' ? 'dark' : 'light'
+  endif
+  return &background
+endfunction
+
+function! s:OnTermResponse() abort
+  let bg = s:BgFromOsc(get(v:, 'termrbgresp', '') . get(v:, 'termosc', ''))
+  if !empty(bg) | call s:ApplyBackground(bg) | endif
+endfunction
+
+augroup AutoBackground
+  autocmd!
+  autocmd TermResponseAll background,osc call s:OnTermResponse()
+  autocmd FocusGained * if !empty(&t_RB) | call echoraw(&t_RB) | endif
+augroup END
+
+call s:ApplyBackground(s:InitialBackground())
 
 " syntastic
 set statusline+=%#warningmsg#
